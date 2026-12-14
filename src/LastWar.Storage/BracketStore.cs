@@ -146,6 +146,8 @@ public sealed class BracketStore(string path)
             {
                 ["id"] = id, ["members"] = ms.Count, ["on"] = Math.Round(ms.Sum(p => p.On), 1),
                 ["top1"] = (long)ms.Select(p => p.Hero).DefaultIfEmpty(0).Max(),
+                // The strongest player's own attendance at wars (top1On = top1 x this would read as a weaker player).
+                ["top1Attend"] = ms.Count == 0 ? 0 : Math.Round(ms.MaxBy(p => p.Hero)!.On, 2),
                 ["top1On"] = (long)Bracket.CoreOn(ms, 1), ["top5On"] = (long)Bracket.CoreOn(ms, 5), ["top30On"] = (long)Bracket.CoreOn(ms, 30),
             };
         }

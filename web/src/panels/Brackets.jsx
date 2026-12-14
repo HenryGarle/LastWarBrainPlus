@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useJson } from "../explorer/PlayerTabs.jsx";
 import { big } from "../explorer/format.js";
 import { useHashParam } from "../nav.js";
+import { Tag } from "../explorer/bits.jsx";
 
 // #/brackets[?id=<saved bracket>]  Season bracket war game: 10 attacking v 10 defending alliances at the season
 // war (Wednesday and Saturday, war 12:30 server time; the days are treated the same). Admin only (an attack plan).
@@ -85,6 +86,7 @@ export default function Brackets() {
   const unknown = [...att, ...def].filter((t, i) => t.trim() && !(i < N ? A[i] : D[i - N]));
   const ids = (xs) => xs.filter(Boolean).map((a) => a.id);
   const tagOf = (id) => [...A, ...D].find((a) => a && a.id === id)?.tag || id.slice(0, 6);
+  const al = (id) => <Tag id={id} tag={tagOf(id)} />;   // links to the alliance page
 
   const save = async (asNew) => {
     setBusy("save"); setMsg("");
@@ -177,8 +179,8 @@ export default function Brackets() {
         </div>
       </div>
 
-      {result && <Assignment r={result} tagOf={tagOf} />}
-      {result && <Grid r={result} tagOf={tagOf} dates={dates.map((x) => `${x.day.slice(0, 3)} ${x.date}`)} highlight={highlight} setHighlight={setHighlight} />}
+      {result && <Assignment r={result} al={al} />}
+      {result && <Grid r={result} al={al} dates={dates.map((x) => `${x.day.slice(0, 3)} ${x.date}`)} highlight={highlight} setHighlight={setHighlight} />}
       {result && <Model steep={result.steep} slots={result.slots} since={result.since} seasonStart={result.seasonStart} />}
     </div>
   );
@@ -211,7 +213,7 @@ function SideInputs({ title, values, set, resolved }) {
 }
 
 /** The suggested split: one target per attacker, fairest first (see Bracket.Assign). */
-function Assignment({ r, tagOf }) {
+function Assignment({ r, al }) {
   const rows = [...r.assign].sort((a, b) => b.attack - a.attack);
   const weakest = Math.min(...rows.map((x) => x.attack));
   const wins = rows.reduce((t, x) => t + x.attack, 0);
@@ -232,7 +234,7 @@ function Assignment({ r, tagOf }) {
             const i = r.attackers.findIndex((a) => a.id === x.attacker), j = r.defenders.findIndex((d) => d.id === x.defender);
             return (
               <tr key={x.attacker}>
-                <td><b>{tagOf(x.attacker)}</b></td><td>{tagOf(x.defender)}</td>
+                <td>{al(x.attacker)}</td><td>{al(x.defender)}</td>
                 <td className="num" style={tone(x.attack)}><b>{pct(x.attack)}</b></td>
                 <td className="num muted">{pct(r.grid[i][j].breaks)}</td>
               </tr>
@@ -241,13 +243,15 @@ function Assignment({ r, tagOf }) {
         </tbody>
       </table>
       <p className="small">Weakest match-up {pct(weakest)} · expected wins {wins.toFixed(1)} of {rows.length}.
-        {free.length > 0 && <> Not attacked: {free.map((d) => tagOf(d.id)).join(", ")}.</>}</p>
+        {free.length > 0 && <> Not attacked: {free.map((d, k) => <span key={d.id}>{k > 0 && ", "}{al(d.id)}</span>)}.</>}</p>
     </div>
   );
 }
 
+const outlined = { outline: "2px solid currentColor", outlineOffset: -2 };
+
 /** Every attacker against every defender at war time. */
-function Grid({ r, tagOf, dates, highlight, setHighlight }) {
+function Grid({ r, al, dates, highlight, setHighlight }) {
   const best = (row) => row.reduce((b, c, j) => (c.attack > (b?.p ?? -1) ? { j, p: c.attack } : b), null);
   const col = (j) => r.grid.map((row) => row[j].attack);
   const mine = highlight ? Object.fromEntries(r.assign.map((x) => [`${x.attacker}|${x.defender}`, true])) : {};
@@ -260,13 +264,14 @@ function Grid({ r, tagOf, dates, highlight, setHighlight }) {
         {r.events ? <>Attendance from {r.events} war day{r.events === 1 ? "" : "s"} since {r.since}.</> : <span className="err">No war day since {r.since} has readings on this copy, so attendance is unknown and every chance shows as even.</span>}
         {" "}Big number: chance our alliance wins the attack on that defender (its 10 strongest who turn up against their 20, big players counting
         extra). Small: chance the full building siege clears their garrison. {highlight ? "Outlined = the suggested match-up. " : ""}Green 60%+, amber 40-60%, red under 40%.
+        &quot;Expected at war&quot; = how many members usually turn up; &quot;top player&quot; = the strongest member&apos;s hero power and the share of wars they made.
       </p>
       <div style={{ overflowX: "auto" }}>
         <table className="small">
           <thead>
             <tr>
-              <th>attacker</th><th className="num">on</th><th className="num">top player on</th>
-              {r.defenders.map((s) => <th key={s.id} className="num" title={`${s.members} members, ~${s.on} on`}>{tagOf(s.id)}</th>)}
+              <th>attacker</th><th className="num">expected at war</th><th className="num">top player</th>
+              {r.defenders.map((s) => <th key={s.id} className="num" title={`${s.members} members, ~${s.on} at war`}>{al(s.id)}</th>)}
               <th>easiest target</th>
             </tr>
           </thead>
@@ -275,15 +280,15 @@ function Grid({ r, tagOf, dates, highlight, setHighlight }) {
               const a = r.attackers[i], b = best(row);
               return (
                 <tr key={a.id}>
-                  <td><b>{tagOf(a.id)}</b></td>
+                  <td>{al(a.id)}</td>
                   <td className="num">{a.on}</td>
-                  <td className="num">{big(a.top1On)}</td>
+                  <td className="num">{big(a.top1)} <span className="muted">· {pct(a.top1Attend)}</span></td>
                   {row.map((c, j) => (
-                    <td key={j} className="num" style={{ ...tone(c.attack), ...(mine[`${a.id}|${r.defenders[j].id}`] ? { outline: "2px solid currentColor", outlineOffset: -2 } : {}) }}>
+                    <td key={j} className="num" style={{ ...tone(c.attack), ...(mine[`${a.id}|${r.defenders[j].id}`] ? outlined : {}) }}>
                       <b>{pct(c.attack)}</b><div className="muted" style={{ fontSize: "0.8em" }}>siege {pct(c.breaks)}</div>
                     </td>
                   ))}
-                  <td>{b ? `${tagOf(r.defenders[b.j].id)} (${pct(b.p)})` : "–"}</td>
+                  <td>{b ? <>{al(r.defenders[b.j].id)} ({pct(b.p)})</> : "–"}</td>
                 </tr>
               );
             })}
@@ -297,27 +302,47 @@ function Grid({ r, tagOf, dates, highlight, setHighlight }) {
           </tfoot>
         </table>
       </div>
-      <div style={{ display: "flex", gap: 24, flexWrap: "wrap", marginTop: 8 }}>
-        <SideTable title="Attackers" rows={r.attackers} tagOf={tagOf} />
-        <SideTable title="Defenders" rows={r.defenders} tagOf={tagOf} />
+
+      <h3 style={{ marginTop: 16 }}>Chances only</h3>
+      <div style={{ overflowX: "auto" }}>
+        <table className="small">
+          <thead><tr><th>attacker</th>{r.defenders.map((s) => <th key={s.id} className="num">{al(s.id)}</th>)}</tr></thead>
+          <tbody>
+            {r.grid.map((row, i) => {
+              const a = r.attackers[i];
+              return (
+                <tr key={a.id}>
+                  <td>{al(a.id)}</td>
+                  {row.map((c, j) => (
+                    <td key={j} className="num" style={{ ...tone(c.attack), ...(mine[`${a.id}|${r.defenders[j].id}`] ? outlined : {}) }}>{pct(c.attack)}</td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={{ display: "flex", gap: 24, flexWrap: "wrap", marginTop: 16 }}>
+        <SideTable title="Attackers" rows={r.attackers} al={al} />
+        <SideTable title="Defenders" rows={r.defenders} al={al} />
       </div>
     </div>
   );
 }
-function SideTable({ title, rows, tagOf }) {
+function SideTable({ title, rows, al }) {
   return (
     <table className="small">
-      <thead><tr><th>{title}</th><th className="num">members</th><th className="num">expected on</th><th className="num">strongest</th><th className="num">top 1 on</th><th className="num">top 5 on</th><th className="num">top 30 on</th></tr></thead>
+      <thead><tr><th>{title}</th><th className="num">members</th><th className="num">expected at war</th><th className="num">top player</th><th className="num">makes wars</th><th className="num">top 5 at war</th><th className="num">top 30 at war</th></tr></thead>
       <tbody>
         {rows.map((s) => (
-          <tr key={s.id}><td>{tagOf(s.id)}</td><td className="num">{s.members}</td><td className="num">{s.on}</td>
-            <td className="num">{big(s.top1)}</td><td className="num">{big(s.top1On)}</td><td className="num">{big(s.top5On)}</td><td className="num">{big(s.top30On)}</td></tr>
+          <tr key={s.id}><td>{al(s.id)}</td><td className="num">{s.members}</td><td className="num">{s.on}</td>
+            <td className="num">{big(s.top1)}</td><td className="num">{pct(s.top1Attend)}</td><td className="num">{big(s.top5On)}</td><td className="num">{big(s.top30On)}</td></tr>
         ))}
       </tbody>
     </table>
   );
 }
-
 function Model({ steep, slots, since, seasonStart }) {
   return (
     <div className="card">
