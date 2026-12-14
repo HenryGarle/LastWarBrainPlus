@@ -111,3 +111,7 @@ reply), `newacct <a,b,c>` (new_account for each target from one guest). Outputs 
 ## Season group dashboard
 
 Explore > Season group (#/x/season/<cfg>, ?home=<server>). Servers side by side on 12 measures, where one server stands (rank, vs median, gap to #1/#2), bars per measure, an alliance ranking guess (fighting strength = hero power x recency, every alliance with 5+ members) and the group's 50 strongest players. Seeds come from game_season.seeds (decoded at table ingest). Built 2026-11-09.
+
+## Season brackets (2026-12-14)
+
+Brackets tab (#/brackets, admin only): type the 10 attacking and 10 defending alliances (narrowed to a season group), pick the dates, save it, war game it. See AGENTS.md "Season brackets" for the model. Attack direction only so far; the stored shape is symmetric, so a defending mode is a swap.

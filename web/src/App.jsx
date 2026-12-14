@@ -19,6 +19,7 @@ import Events from "./panels/Events.jsx";
 import Inbox from "./panels/Inbox.jsx";
 import Reports from "./panels/Reports.jsx";
 import Scans from "./panels/Scans.jsx";
+import Brackets from "./panels/Brackets.jsx";
 import Search from "./explorer/Search.jsx";
 import { hashPath, setTitle, usePolling } from "./nav.js";
 
@@ -27,6 +28,7 @@ const TABS = [
   ["explorer", "Explore"],
   ["maps", "Maps"],
   ["war", "War game"],
+  ["brackets", "Brackets"],
   ["events", "Events"],
   ["chat", "Chat"],
   ["scheduled", "Scheduled"],
@@ -50,8 +52,8 @@ const VIEWER_TABS = ["explorer", "maps", "war", "events", "chat"];
 const RUNNER_TABS = ["fleet", "sessions", "mail", "ops", "commands", "wire", "inbox", "scans"];
 const EVENT_TABS = ["fleet", "ops", "commands", "wire"];
 
-const SECTION_HOME = { explorer: "#/x", maps: "#/maps", war: "#/war", events: "#/events/meteorite", chat: "#/chat", scheduled: "#/scheduled", fleet: "#/fleet", sessions: "#/sessions", mail: "#/mail", ops: "#/ops", commands: "#/commands", wire: "#/wire", data: "#/data", access: "#/access", account: "#/account", tracking: "#/tracking", inbox: "#/inbox", reports: "#/reports", scans: "#/scans/secret" };
-const SECTION_OF = { x: "explorer", maps: "maps", war: "war", events: "events", chat: "chat", scheduled: "scheduled", fleet: "fleet", sessions: "sessions", mail: "mail", ops: "ops", commands: "commands", wire: "wire", data: "data", access: "access", account: "account", tracking: "tracking", inbox: "inbox", reports: "reports", scans: "scans" };
+const SECTION_HOME = { explorer: "#/x", maps: "#/maps", war: "#/war", brackets: "#/brackets", events: "#/events/meteorite", chat: "#/chat", scheduled: "#/scheduled", fleet: "#/fleet", sessions: "#/sessions", mail: "#/mail", ops: "#/ops", commands: "#/commands", wire: "#/wire", data: "#/data", access: "#/access", account: "#/account", tracking: "#/tracking", inbox: "#/inbox", reports: "#/reports", scans: "#/scans/secret" };
+const SECTION_OF = { x: "explorer", maps: "maps", war: "war", brackets: "brackets", events: "events", chat: "chat", scheduled: "scheduled", fleet: "fleet", sessions: "sessions", mail: "mail", ops: "ops", commands: "commands", wire: "wire", data: "data", access: "access", account: "account", tracking: "tracking", inbox: "inbox", reports: "reports", scans: "scans" };
 const sectionOf = () => SECTION_OF[hashPath().split("/")[0]] || "explorer";
 
 // Frames arrive far faster than React should re-render, so events are buffered and
@@ -143,7 +145,7 @@ export default function App() {
   const tabs = TABS.filter(([id]) => admin || VIEWER_TABS.includes(id) || (me?.role === "viewerplus" && ["tracking", "reports"].includes(id)));
   const shownTab = tabs.some(([id]) => id === tab) ? tab : "explorer";
   const Panel =
-    { explorer: Explorer, maps: Maps, war: War, events: Events, chat: Chat, scheduled: Scheduled, fleet: Fleet, sessions: Sessions, mail: Mail, ops: Ops, commands: Commands, wire: Wire, data: Data, access: Access, account: Account, tracking: Tracking, inbox: Inbox, reports: Reports, scans: Scans }[shownTab];
+    { explorer: Explorer, maps: Maps, war: War, brackets: Brackets, events: Events, chat: Chat, scheduled: Scheduled, fleet: Fleet, sessions: Sessions, mail: Mail, ops: Ops, commands: Commands, wire: Wire, data: Data, access: Access, account: Account, tracking: Tracking, inbox: Inbox, reports: Reports, scans: Scans }[shownTab];
   const signOut = () => fetch("/api/auth/logout", { method: "POST" }).then(whoAmI);
 
   return (

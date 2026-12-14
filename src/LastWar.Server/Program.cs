@@ -403,7 +403,28 @@ app.MapPost("/api/svs/setups", (SvsSetupRequest req) =>
     var id = new LastWar.Storage.SvsStore(db).SaveSetup(req.Id, (req.Name ?? "").Trim(), (req.Start ?? "").Trim(), lineup, results);
     return Results.Ok(new { id });
 });
-app.MapDelete("/api/svs/setups/{id:long}", (long id) => { new LastWar.Storage.SvsStore(db).DeleteSetup(id); return Results.Ok(); });// SvS points by metric: what the model expects for a pair (?a=&b=&start=yyyy-mm-dd&at=ISO, at defaults to now), and the
+app.MapDelete("/api/svs/setups/{id:long}", (long id) => { new LastWar.Storage.SvsStore(db).DeleteSetup(id); return Results.Ok(); });
+// Season brackets (admin only - an attack plan; nothing here is under /api/x/, so viewers cannot read it).
+app.MapGet("/api/brackets", () => new LastWar.Storage.BracketStore(db).List());
+app.MapGet("/api/brackets/alliances", (long? cfg) => new LastWar.Storage.BracketStore(db).Alliances(cfg));
+app.MapPost("/api/brackets", (BracketRequest req) =>
+{
+    var att = req.Attackers ?? []; var def = req.Defenders ?? [];
+    if (att.Count > 10 || def.Count > 10) return Results.BadRequest(new { error = "at most 10 alliances a side" });
+    if (att.Concat(def).Any(s => string.IsNullOrWhiteSpace(s.Id) || s.Id.Length > 64)) return Results.BadRequest(new { error = "bad alliance id" });
+    var name = (req.Name ?? "").Trim();
+    if (name.Length == 0) return Results.BadRequest(new { error = "a name is needed" });
+    var id = new LastWar.Storage.BracketStore(db).Save(req.Id, name, req.Cfg, att, def, (req.From ?? "").Trim(), (req.To ?? "").Trim());
+    return Results.Ok(new { id });
+});
+app.MapDelete("/api/brackets/{id:long}", (long id) => { new LastWar.Storage.BracketStore(db).Delete(id); return Results.Ok(); });
+app.MapPost("/api/brackets/wargame", (BracketWargameRequest req) =>
+{
+    var att = (req.Attackers ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().ToList();
+    var def = (req.Defenders ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().ToList();
+    if (att.Count == 0 || def.Count == 0 || att.Count > 10 || def.Count > 10) return Results.BadRequest(new { error = "1 to 10 alliances on each side" });
+    return Results.Ok(new LastWar.Storage.BracketStore(db).Wargame(att, def, req.Steep ?? 2, req.Slots ?? 100));
+});// SvS points by metric: what the model expects for a pair (?a=&b=&start=yyyy-mm-dd&at=ISO, at defaults to now), and the
 // scores logged from the game's Weekly Results, each with the prediction made for the same moment (Henry, 2026-10-08).
 app.MapGet("/api/svs/predict", (int a, int b, string start, string? at) =>
 {
@@ -1019,5 +1040,7 @@ record ChatRawRequest(string Command, System.Text.Json.JsonElement? Params);
 record InboxSend(string? Text);
 record CalendarRequest(string? Kind, string? Title, DateTime? Start, DateTime? End, string? Servers, string? Detail);
 record HandSeasonGroup(int[]? Servers);
+record BracketRequest(long? Id, string? Name, long? Cfg, List<LastWar.Storage.BracketStore.Side>? Attackers, List<LastWar.Storage.BracketStore.Side>? Defenders, string? From, string? To);
+record BracketWargameRequest(List<string>? Attackers, List<string>? Defenders, double? Steep, int? Slots);
 record SvsSetupRequest(long? Id, string? Name, string? Start, string? Lineup, Dictionary<string, int>? Results);
 record SvsObservationRequest(string? At, string? WeekStart, int A, int B, double[]? ScoresA, double[]? ScoresB, string? Note);
