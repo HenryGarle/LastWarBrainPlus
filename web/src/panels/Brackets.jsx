@@ -4,7 +4,7 @@ import { big } from "../explorer/format.js";
 import { useHashParam } from "../nav.js";
 
 // #/brackets[?id=<saved bracket>]  Season bracket war game: 10 attacking v 10 defending alliances at the season
-// event times (Wednesday buildings only, Saturday open PvP, both 12:00 server time). Admin only (an attack plan).
+// war (Wednesday and Saturday, war 12:30 server time; the days are treated the same). Admin only (an attack plan).
 const N = 10;
 const empty = () => Array(N).fill("");
 const label = (a) => `${a.tag} (#${a.server})`;
@@ -98,7 +98,6 @@ export default function Brackets() {
   };
 
   const dates = eventDates(from, to);
-  const shownDays = dates.length ? new Set(dates.map((d) => d.day)) : new Set(["Wednesday", "Saturday"]);
 
   return (
     <div>
@@ -148,9 +147,8 @@ export default function Brackets() {
         </div>
       </div>
 
-      {result && result.days.filter((d) => shownDays.has(d.day)).map((d) => (
-        <DayResult key={d.day} d={d} tagOf={tagOf} dates={dates.filter((x) => x.day === d.day).map((x) => x.date)} events={result.events?.[d.day]} since={result.since} hour={result.eventHour} />
-      ))}
+      {result && <Assignment r={result} tagOf={tagOf} />}
+      {result && <Grid r={result} tagOf={tagOf} dates={dates.map((x) => `${x.day.slice(0, 3)} ${x.date}`)} />}
       {result && <Model steep={result.steep} slots={result.slots} since={result.since} seasonStart={result.seasonStart} />}
     </div>
   );
@@ -182,66 +180,99 @@ function SideInputs({ title, values, set, resolved }) {
   );
 }
 
-/** One event weekday: every attacker against every defender. */
-function DayResult({ d, tagOf, dates, events, since, hour }) {
-  const sat = d.openPvp;
-  const best = (row) => row.reduce((b, c, j) => (c.attack > (b?.p ?? -1) ? { j, p: c.attack } : b), null);
-  const col = (j) => d.grid.map((row) => row[j].attack);
-  const sumA = Object.fromEntries(d.attackers.map((s) => [s.id, s]));
+/** The suggested split: one target per attacker, fairest first (see Bracket.Assign). */
+function Assignment({ r, tagOf }) {
+  const rows = [...r.assign].sort((a, b) => b.attack - a.attack);
+  const weakest = Math.min(...rows.map((x) => x.attack));
+  const wins = rows.reduce((t, x) => t + x.attack, 0);
+  const taken = new Set(rows.map((x) => x.defender));
+  const free = r.defenders.filter((d) => !taken.has(d.id));
   return (
     <div className="card">
-      <h2>{d.day} {String(hour).padStart(2, "0")}:00 - {sat ? "open PvP" : "buildings only"}</h2>
+      <h2>Suggested match-ups</h2>
       <p className="small muted">
-        {dates.length ? `These dates: ${dates.join(", ")} (the dates pick which days show; attendance is always each player's record so far). ` : ""}
-        {events ? <>Attendance from {events} {d.day}{events === 1 ? "" : "s"} since {since}.</> : <span className="err">No {d.day} event since {since} has readings on this copy, so attendance is unknown and every chance shows as even.</span>}
-        Big number: chance our alliance wins the attack on that defender (its 10 strongest who turn up against their 20, big players
-        counting extra). Small: chance the full building siege clears their garrison{sat ? ", then the open-fight chance" : ""}.
-        Green 60%+, amber 40-60%, red under 40%.
+        One target each. Chosen so the weakest match-up is as strong as it can be, then the most expected wins overall - not everyone&apos;s
+        easiest target (several would pile onto the same weak defender).
+        {r.assign.length > r.defenders.length && " More attackers than defenders, so some defenders take two."}
+      </p>
+      <table className="small">
+        <thead><tr><th>attacker</th><th>attacks</th><th className="num">chance</th><th className="num">siege</th></tr></thead>
+        <tbody>
+          {rows.map((x) => {
+            const i = r.attackers.findIndex((a) => a.id === x.attacker), j = r.defenders.findIndex((d) => d.id === x.defender);
+            return (
+              <tr key={x.attacker}>
+                <td><b>{tagOf(x.attacker)}</b></td><td>{tagOf(x.defender)}</td>
+                <td className="num" style={tone(x.attack)}><b>{pct(x.attack)}</b></td>
+                <td className="num muted">{pct(r.grid[i][j].breaks)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="small">Weakest match-up {pct(weakest)} · expected wins {wins.toFixed(1)} of {rows.length}.
+        {free.length > 0 && <> Not attacked: {free.map((d) => tagOf(d.id)).join(", ")}.</>}</p>
+    </div>
+  );
+}
+
+/** Every attacker against every defender at war time. */
+function Grid({ r, tagOf, dates }) {
+  const best = (row) => row.reduce((b, c, j) => (c.attack > (b?.p ?? -1) ? { j, p: c.attack } : b), null);
+  const col = (j) => r.grid.map((row) => row[j].attack);
+  const mine = Object.fromEntries(r.assign.map((x) => [`${x.attacker}|${x.defender}`, true]));
+  return (
+    <div className="card">
+      <h2>Every match-up - war time (Wed / Sat 12:30)</h2>
+      <p className="small muted">
+        {dates.length ? `War days in these dates: ${dates.join(", ")}. ` : ""}
+        {r.events ? <>Attendance from {r.events} war day{r.events === 1 ? "" : "s"} since {r.since}.</> : <span className="err">No war day since {r.since} has readings on this copy, so attendance is unknown and every chance shows as even.</span>}
+        {" "}Big number: chance our alliance wins the attack on that defender (its 10 strongest who turn up against their 20, big players counting
+        extra). Small: chance the full building siege clears their garrison. Outlined = the suggested match-up. Green 60%+, amber 40-60%, red under 40%.
       </p>
       <div style={{ overflowX: "auto" }}>
         <table className="small">
           <thead>
             <tr>
               <th>attacker</th><th className="num">on</th><th className="num">top player on</th>
-              {d.defenders.map((s) => <th key={s.id} className="num" title={`${s.members} members, ~${s.on} on`}>{tagOf(s.id)}</th>)}
-              <th>best target</th>
+              {r.defenders.map((s) => <th key={s.id} className="num" title={`${s.members} members, ~${s.on} on`}>{tagOf(s.id)}</th>)}
+              <th>easiest target</th>
             </tr>
           </thead>
           <tbody>
-            {d.grid.map((row, i) => {
-              const a = d.attackers[i], b = best(row);
+            {r.grid.map((row, i) => {
+              const a = r.attackers[i], b = best(row);
               return (
                 <tr key={a.id}>
                   <td><b>{tagOf(a.id)}</b></td>
                   <td className="num">{a.on}</td>
-                  <td className="num">{big(sumA[a.id].top1On)}</td>
+                  <td className="num">{big(a.top1On)}</td>
                   {row.map((c, j) => (
-                    <td key={j} className="num" style={tone(c.attack)} title={`siege ${pct(c.breaks)}${sat ? `, open fight ${pct(c.open)}` : ""}`}>
-                      <b>{pct(c.attack)}</b><div className="muted" style={{ fontSize: "0.8em" }}>siege {pct(c.breaks)}{sat && <> · open {pct(c.open)}</>}</div>
+                    <td key={j} className="num" style={{ ...tone(c.attack), ...(mine[`${a.id}|${r.defenders[j].id}`] ? { outline: "2px solid currentColor", outlineOffset: -2 } : {}) }}>
+                      <b>{pct(c.attack)}</b><div className="muted" style={{ fontSize: "0.8em" }}>siege {pct(c.breaks)}</div>
                     </td>
                   ))}
-                  <td>{b ? `${tagOf(d.defenders[b.j].id)} (${pct(b.p)})` : "–"}</td>
+                  <td>{b ? `${tagOf(r.defenders[b.j].id)} (${pct(b.p)})` : "–"}</td>
                 </tr>
               );
             })}
           </tbody>
           <tfoot>
             <tr>
-              <td colSpan={3} className="muted">attackers who clear it (50%+)</td>
-              {d.defenders.map((s, j) => <td key={s.id} className="num">{col(j).filter((p) => p >= 0.5).length}</td>)}
+              <td colSpan={3} className="muted">attackers who beat it (50%+)</td>
+              {r.defenders.map((s, j) => <td key={s.id} className="num">{col(j).filter((p) => p >= 0.5).length}</td>)}
               <td />
             </tr>
           </tfoot>
         </table>
       </div>
       <div style={{ display: "flex", gap: 24, flexWrap: "wrap", marginTop: 8 }}>
-        <SideTable title="Attackers" rows={d.attackers} tagOf={tagOf} />
-        <SideTable title="Defenders" rows={d.defenders} tagOf={tagOf} />
+        <SideTable title="Attackers" rows={r.attackers} tagOf={tagOf} />
+        <SideTable title="Defenders" rows={r.defenders} tagOf={tagOf} />
       </div>
     </div>
   );
 }
-
 function SideTable({ title, rows, tagOf }) {
   return (
     <table className="small">
@@ -261,8 +292,8 @@ function Model({ steep, slots, since, seasonStart }) {
     <div className="card">
       <h2>How this is worked out</h2>
       <p className="small">
-        Every current member counts by estimated hero power. Who turns up is their own record at past events: the share of the Wednesdays (or
-        Saturdays) since {since}{seasonStart ? " (season start)" : " (no group picked, so the last 8 weeks)"} on which they were in the game in the 12:00 hour (11:00 or 13:00 counts half) - a login only counts when their power or kills went
+        Every current member counts by estimated hero power. Who turns up is their own record at past wars: the share of the Wednesdays and
+        Saturdays since {since}{seasonStart ? " (season start)" : " (no group picked, so the last 8 weeks)"} on which they were in the game in the 12:00 or 13:00 hour (preparation 12:00, war 12:30) - a login only counts when their power or kills went
         up (losses alone move the game's last-seen too), donations and chat always count. Event days we have no readings for are left out.
         In the siege number only, a defender who is not on can still have a squad in the building from before (their general activity decides that).
       </p>
@@ -271,8 +302,8 @@ function Model({ steep, slots, since, seasonStart }) {
         one player twice as strong is worth four), so one huge player can carry an attack. Our 10 strongest who turn up (the rallies) against the
         defender's 20 strongest at half weight (a deeper garrison) - the War game's attack rule. Siege (small number): a step-by-step simulation of
         the building ({slots} slots, one squad each, attackers in three waves, defenders who are on refill); it caps a march at five squads, so it
-        does NOT reward a big player the way the attack chance does - read it as "can the whole alliance grind the garrison down". Saturday adds the
-        open fight: everyone who turns up, big players weighted the same way.
+        does NOT reward a big player the way the attack chance does - read it as "can the whole alliance grind the garrison down". Suggested
+        match-ups: one target each, the weakest match-up made as strong as possible first, then the most expected wins.
       </p>
       <p className="small muted">A heuristic from hero power and attendance. It cannot see troop tiers, gear, hero counters, buffs, rally leaders or tactics.</p>
     </div>
