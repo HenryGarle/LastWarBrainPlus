@@ -65,7 +65,8 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 
 var app = builder.Build();
 if (behindProxy) app.UseForwardedHeaders();
-app.UseCors();
+// /api/v1 sets its own open CORS headers (key-only API, see the middleware below); this dev policy would answer its preflights first.
+app.UseWhen(c => !c.Request.Path.StartsWithSegments("/api/v1"), a => a.UseCors());
 app.UseDefaultFiles();
 // index.html is never cached, so a new build shows on the next load (the hashed assets can be).
 var noCacheIndex = new StaticFileOptions
@@ -109,6 +110,17 @@ app.Use(async (ctx, next) =>
     // Automation API: /api/v1/* takes ONLY an API key (X-Api-Key header), never a browser session, and only an admin's key.
     if (path.StartsWith("/api/v1/"))
     {
+        // CORS for browser/Office callers: safe because this API never reads cookies - the key is the only credential.
+        // Every reply (errors too) carries the origin header so the caller can read the status; preflight skips the key check.
+        ctx.Response.Headers["Access-Control-Allow-Origin"] = "*";
+        if (HttpMethods.IsOptions(ctx.Request.Method))
+        {
+            ctx.Response.Headers["Access-Control-Allow-Headers"] = "X-Api-Key";
+            ctx.Response.Headers["Access-Control-Allow-Methods"] = "GET";
+            ctx.Response.Headers["Access-Control-Max-Age"] = "86400";
+            ctx.Response.StatusCode = 204;
+            return;
+        }
         var ip = Access.Ip(ctx);
         if (Access.Throttled(ip)) { ctx.Response.StatusCode = 429; await ctx.Response.WriteAsJsonAsync(new { error = "too many bad keys - try again in 10 minutes" }); return; }
         var owner = access.ApiKeyOwner(ctx.Request.Headers["X-Api-Key"].FirstOrDefault());
