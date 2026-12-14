@@ -77,21 +77,30 @@ public sealed class BracketStore(string path)
 
     /// <summary>
     /// Automation API (/api/v1): one alliance's current members from each player's newest profile, with the alliance
-    /// rank (R1-R5) from the newest roster read when there is one. hero = estimated hero power; lastActive = last
-    /// login, donation or chat we saw; profiledAt = when the numbers were read.
+    /// rank (R1-R5) from the newest roster read when there is one. hero = the real value from the newest top-200 hero
+    /// board (type 13) of the player's server when they are on it (heroSource "board"), else the estimate
+    /// ("estimate"); lastActive = last login, donation or chat we saw; profiledAt = when the numbers were read.
     /// </summary>
     public List<Dictionary<string, object?>> ApiMembers(string allianceId)
     {
         new LastWar.Storage.ServerRegistry(path).EnsureSchema();
         return Query("""
-            SELECT pl.uid, pl.name, pl.tag, pl.server, COALESCE(pl.hero, 0) AS hero, COALESCE(pl.power, 0) AS power,
+            WITH m0 AS (SELECT * FROM player_latest WHERE alliance_id = @a AND profiled_at IS NOT NULL),
+            bm AS (SELECT server_id, MAX(taken_at) AS t FROM board_sample
+                   WHERE board_type = 13 AND server_id IN (SELECT DISTINCT server FROM m0) GROUP BY server_id),
+            board AS (SELECT DISTINCT ON (b.uid) b.uid, b.value FROM board_sample b JOIN bm ON bm.server_id = b.server_id AND bm.t = b.taken_at
+                      WHERE b.board_type = 13 AND b.uid IN (SELECT uid FROM m0) ORDER BY b.uid, b.value DESC)
+            SELECT pl.uid, pl.name, pl.tag, pl.server, COALESCE(bd.value, pl.hero, 0) AS hero,
+                   CASE WHEN bd.value IS NOT NULL THEN 'board' ELSE 'estimate' END AS "heroSource",
+                   COALESCE(pl.power, 0) AS power,
                    COALESCE(pl.troops, 0) AS troops, COALESCE(pl.kills, 0) AS kills, pl.level,
                    r.rank AS "allianceRank", pa.last_active_at AS "lastActive", pl.profiled_at AS "profiledAt"
-            FROM player_latest pl
+            FROM m0 pl
+            LEFT JOIN board bd ON bd.uid = pl.uid
             LEFT JOIN player_activity pa ON pa.uid = pl.uid
             LEFT JOIN LATERAL (SELECT m.rank FROM alliance_member_sample m WHERE m.uid = pl.uid AND m.alliance_id = pl.alliance_id
                                ORDER BY m.taken_at DESC LIMIT 1) r ON TRUE
-            WHERE pl.alliance_id = @a AND pl.profiled_at IS NOT NULL ORDER BY pl.power DESC NULLS LAST;
+            ORDER BY pl.power DESC NULLS LAST;
             """, ("@a", allianceId));
     }
 
