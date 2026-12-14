@@ -90,7 +90,7 @@ export default function Brackets() {
   const run = async () => {
     setBusy("run"); setMsg(""); setResult(null);
     const r = await fetch("/api/brackets/wargame", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ attackers: ids(A), defenders: ids(D), steep, slots }) });
+      body: JSON.stringify({ attackers: ids(A), defenders: ids(D), steep, slots, cfg: cfg ? Number(cfg) : null }) });
     const j = await r.json().catch(() => ({}));
     setBusy("");
     if (!r.ok) { setMsg(j.error || `War game failed (${r.status})`); return; }
@@ -149,9 +149,9 @@ export default function Brackets() {
       </div>
 
       {result && result.days.filter((d) => shownDays.has(d.day)).map((d) => (
-        <DayResult key={d.day} d={d} tagOf={tagOf} dates={dates.filter((x) => x.day === d.day).map((x) => x.date)} weeks={result.weeks} hour={result.eventHour} />
+        <DayResult key={d.day} d={d} tagOf={tagOf} dates={dates.filter((x) => x.day === d.day).map((x) => x.date)} events={result.events?.[d.day]} since={result.since} hour={result.eventHour} />
       ))}
-      {result && <Model steep={result.steep} slots={result.slots} weeks={result.weeks} />}
+      {result && <Model steep={result.steep} slots={result.slots} since={result.since} seasonStart={result.seasonStart} />}
     </div>
   );
 }
@@ -183,7 +183,7 @@ function SideInputs({ title, values, set, resolved }) {
 }
 
 /** One event weekday: every attacker against every defender. */
-function DayResult({ d, tagOf, dates, weeks, hour }) {
+function DayResult({ d, tagOf, dates, events, since, hour }) {
   const sat = d.openPvp;
   const best = (row) => row.reduce((b, c, j) => (c.attack > (b?.p ?? -1) ? { j, p: c.attack } : b), null);
   const col = (j) => d.grid.map((row) => row[j].attack);
@@ -192,7 +192,8 @@ function DayResult({ d, tagOf, dates, weeks, hour }) {
     <div className="card">
       <h2>{d.day} {String(hour).padStart(2, "0")}:00 - {sat ? "open PvP" : "buildings only"}</h2>
       <p className="small muted">
-        {dates.length ? `${dates.join(", ")}. ` : ""}Attendance from the last {weeks} {d.day}s.
+        {dates.length ? `These dates: ${dates.join(", ")} (the dates pick which days show; attendance is always each player's record so far). ` : ""}
+        {events ? <>Attendance from {events} {d.day}{events === 1 ? "" : "s"} since {since}.</> : <span className="err">No {d.day} event since {since} has readings on this copy, so attendance is unknown and every chance shows as even.</span>}
         Big number: chance our alliance wins the attack on that defender (its 10 strongest who turn up against their 20, big players
         counting extra). Small: chance the full building siege clears their garrison{sat ? ", then the open-fight chance" : ""}.
         Green 60%+, amber 40-60%, red under 40%.
@@ -255,15 +256,15 @@ function SideTable({ title, rows, tagOf }) {
   );
 }
 
-function Model({ steep, slots, weeks }) {
+function Model({ steep, slots, since, seasonStart }) {
   return (
     <div className="card">
       <h2>How this is worked out</h2>
       <p className="small">
-        Every current member counts by estimated hero power. Who turns up is their own record at past events: the share of the last {weeks} Wednesdays
-        (or Saturdays) on which they were in the game in the 12:00 hour (11:00 or 13:00 counts half) - a login only counts when their power or kills went
-        up (losses alone move the game's last-seen too), donations and chat always count. A defender who is not on can still
-        have a squad in the building from before (their general activity decides that).
+        Every current member counts by estimated hero power. Who turns up is their own record at past events: the share of the Wednesdays (or
+        Saturdays) since {since}{seasonStart ? " (season start)" : " (no group picked, so the last 8 weeks)"} on which they were in the game in the 12:00 hour (11:00 or 13:00 counts half) - a login only counts when their power or kills went
+        up (losses alone move the game's last-seen too), donations and chat always count. Event days we have no readings for are left out.
+        In the siege number only, a defender who is not on can still have a squad in the building from before (their general activity decides that).
       </p>
       <p className="small">
         Attack chance (the big number): each player counts as attendance x hero power to the power {steep} (the big-player weight; 2 = square law,

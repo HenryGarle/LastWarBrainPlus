@@ -6,8 +6,9 @@ namespace LastWar.Storage;
 ///
 /// Each player counts by estimated hero power. Who turns up = their event presence for that weekday:
 /// the share of past events (same weekday, EventWeeks back) with a login that moved power or kills, a donation or a chat in the
-/// event hour (the hour either side counts half). Defenders who are not on can still have a squad in the
-/// building from before - that uses their general recency instead (the Matchup's by-hour rule).
+/// event hour (the hour either side counts half), from the season start (BracketStore.Members). In the siege only,
+/// defenders who are not on can still have a squad in the building from before (their general recency); the
+/// headline Attack counts every player by attendance alone.
 ///
 ///  - Wednesday: building fights only (no base attacks). Siege.Run: the defending alliance garrisons its
 ///    building, attackers come in waves; "breaks" = chance the garrison is cleared.

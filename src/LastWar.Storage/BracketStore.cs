@@ -75,16 +75,26 @@ public sealed class BracketStore(string path)
             """, ("@c", cfg ?? 0));
     }
 
-    /// <summary>Every current member of the given alliances with hero power, recency and event presence per weekday.</summary>
-    public Dictionary<string, List<Bracket.Player>> Members(IReadOnlyCollection<string> allianceIds)
+    /// <summary>
+    /// Every current member of the given alliances with hero power, recency and event presence per weekday.
+    /// Presence is measured from <paramref name="since"/> (the season start when known - pre-season 12:00 habits are a
+    /// poor guide: hosted 2026-12-14, top-30s 39% at real S3 events v 56% before, correlation 0.35), at most
+    /// EventWeeks back. Event days with no profile reading around the event hour (collector down) are left out.
+    /// </summary>
+    public (Dictionary<string, List<Bracket.Player>> Players, int Wed, int Sat, DateTime Since) Members(IReadOnlyCollection<string> allianceIds, DateTime? seasonStart)
     {
         var ids = allianceIds.Distinct().ToArray();
         var now = DateTime.UtcNow;
-        var since = now.Date.AddDays(-7 * Bracket.EventWeeks);
-        // Past events per weekday in the window (an event counts once its hour is over).
-        int Events(DayOfWeek d) => Enumerable.Range(0, 7 * Bracket.EventWeeks + 1).Select(i => now.Date.AddDays(-i))
-            .Count(x => x.DayOfWeek == d && x >= since && x.AddHours(Bracket.EventHour + 1) <= now);
-        var nWed = Math.Max(1, Events(DayOfWeek.Wednesday)); var nSat = Math.Max(1, Events(DayOfWeek.Saturday));
+        var since = new[] { now.Date.AddDays(-7 * Bracket.EventWeeks), (seasonStart ?? DateTime.MinValue).Date }.Max();
+        // Event days that happened (hour over) AND that we sampled: a profile reading between 11:00 and 14:00.
+        var sampled = Query("""
+            SELECT DISTINCT (taken_at::timestamptz AT TIME ZONE 'UTC')::date AS d FROM profile_reading
+            WHERE taken_at >= @s AND EXTRACT(hour FROM (taken_at::timestamptz AT TIME ZONE 'UTC')) BETWEEN @h - 1 AND @h + 1;
+            """, ("@s", new DateTimeOffset(since, TimeSpan.Zero).ToString("O")), ("@h", (double)Bracket.EventHour))
+            .Select(r => r["d"] is DateOnly d ? d.ToDateTime(TimeOnly.MinValue) : Convert.ToDateTime(r["d"]).Date).ToHashSet();
+        int Events(DayOfWeek d) => Enumerable.Range(0, (now.Date - since).Days + 1).Select(i => now.Date.AddDays(-i))
+            .Count(x => x.DayOfWeek == d && x.AddHours(Bracket.EventHour + 1) <= now && sampled.Contains(x));
+        var nWed = Events(DayOfWeek.Wednesday); var nSat = Events(DayOfWeek.Saturday);
         var sinceIso = new DateTimeOffset(since, TimeSpan.Zero).ToString("O");
         var rows = Query($"""
             WITH g AS (SELECT uid, alliance_id, COALESCE(hero, 0) AS hero FROM player_latest WHERE alliance_id = ANY(@ids) AND profiled_at IS NOT NULL),
@@ -101,7 +111,7 @@ public sealed class BracketStore(string path)
                 UNION ALL SELECT c.sender_uid, (c.sent_at::timestamptz AT TIME ZONE 'UTC') FROM chat_message c JOIN g ON g.uid = c.sender_uid WHERE c.sent_at >= @since),
             d AS (SELECT uid, EXTRACT(dow FROM at) AS dow, at::date AS day, MAX(CASE WHEN EXTRACT(hour FROM at) = @h THEN 1.0 ELSE 0.5 END) AS sc FROM m
                   WHERE EXTRACT(dow FROM at) IN (3, 6) AND EXTRACT(hour FROM at) BETWEEN @h - 1 AND @h + 1
-                    AND at::date + (@h + 1) * interval '1 hour' <= (now() AT TIME ZONE 'UTC')
+                    AND at::date + (@h + 1) * interval '1 hour' <= (now() AT TIME ZONE 'UTC') AND at::date = ANY(@days)
                   GROUP BY 1, 2, 3),
             ev AS (SELECT uid, LEAST(1.0, COALESCE(SUM(sc) FILTER (WHERE dow = 3), 0) / @nw) AS wed,
                               LEAST(1.0, COALESCE(SUM(sc) FILTER (WHERE dow = 6), 0) / @ns) AS sat FROM d GROUP BY uid)
@@ -110,11 +120,11 @@ public sealed class BracketStore(string path)
                         WHEN pa.last_active_at >= {Db.AgoIso("7 days")} THEN 0.35 ELSE 0.1 END AS w,
                    COALESCE(ev.wed, 0) AS wed, COALESCE(ev.sat, 0) AS sat
             FROM g LEFT JOIN player_activity pa ON pa.uid = g.uid LEFT JOIN ev ON ev.uid = g.uid;
-            """, ("@ids", ids), ("@since", sinceIso), ("@since0", new DateTimeOffset(since.AddDays(-7), TimeSpan.Zero).ToString("O")), ("@h", (double)Bracket.EventHour), ("@nw", (double)nWed), ("@ns", (double)nSat));
+            """, ("@ids", ids), ("@since", sinceIso), ("@since0", new DateTimeOffset(since.AddDays(-7), TimeSpan.Zero).ToString("O")), ("@h", (double)Bracket.EventHour), ("@nw", (double)Math.Max(1, nWed)), ("@ns", (double)Math.Max(1, nSat)), ("@days", sampled.Select(DateOnly.FromDateTime).ToArray()));
         var res = ids.ToDictionary(i => i, _ => new List<Bracket.Player>());
         foreach (var r in rows)
             res[(string)r["a"]!].Add(new(Convert.ToDouble(r["hero"]), Convert.ToDouble(r["w"]), Convert.ToDouble(r["wed"]), Convert.ToDouble(r["sat"])));
-        return res;
+        return (res, nWed, nSat, since);
     }
 
     /// <summary>
@@ -122,11 +132,16 @@ public sealed class BracketStore(string path)
     /// (Wednesday and Saturday) and, on Saturday, the open-fight chance. Per alliance: members, expected on,
     /// top-1 / top-5 / top-30 hero power that turns up.
     /// </summary>
-    public Dictionary<string, object?> Wargame(IReadOnlyList<string> attackers, IReadOnlyList<string> defenders, double steep, int slots)
+    public Dictionary<string, object?> Wargame(IReadOnlyList<string> attackers, IReadOnlyList<string> defenders, double steep, int slots, long? cfg = null)
     {
         steep = Math.Clamp(steep, 1, 4);
         slots = Math.Clamp(slots, 5, 100);
-        var members = Members([.. attackers, .. defenders]);
+        // Season start of the bracket's group (lw_season start_time "yyyy/MM/dd HH:mm:ss"), if one is picked.
+        DateTime? start = null;
+        if (cfg is long g && Query("SELECT start_time AS s FROM game_season WHERE id = @c;", ("@c", g)).FirstOrDefault()?["s"] is string st
+            && DateTime.TryParse(st.Replace('/', '-'), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out var sd)
+            && sd <= DateTime.UtcNow) start = sd;
+        var (members, nWed, nSat, since) = Members([.. attackers, .. defenders], start);
         object Summary(string id, DayOfWeek day)
         {
             var ms = members[id];
@@ -156,6 +171,6 @@ public sealed class BracketStore(string path)
                 ["attackers"] = attackers.Select(a => Summary(a, day)).ToList(), ["defenders"] = defenders.Select(d => Summary(d, day)).ToList(),
             });
         }
-        return new() { ["steep"] = steep, ["slots"] = slots, ["eventHour"] = Bracket.EventHour, ["weeks"] = Bracket.EventWeeks, ["days"] = days };
+        return new() { ["steep"] = steep, ["slots"] = slots, ["eventHour"] = Bracket.EventHour, ["since"] = since.ToString("yyyy-MM-dd"), ["seasonStart"] = start?.ToString("yyyy-MM-dd"), ["events"] = new Dictionary<string, int> { ["Wednesday"] = nWed, ["Saturday"] = nSat }, ["days"] = days };
     }
 }
