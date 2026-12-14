@@ -84,12 +84,8 @@ public sealed class BracketStore(string path)
     public List<Dictionary<string, object?>> ApiMembers(string allianceId)
     {
         new LastWar.Storage.ServerRegistry(path).EnsureSchema();
-        return Query("""
-            WITH m0 AS (SELECT * FROM player_latest WHERE alliance_id = @a AND profiled_at IS NOT NULL),
-            bm AS (SELECT server_id, MAX(taken_at) AS t FROM board_sample
-                   WHERE board_type = 13 AND server_id IN (SELECT DISTINCT server FROM m0) GROUP BY server_id),
-            board AS (SELECT DISTINCT ON (b.uid) b.uid, b.value FROM board_sample b JOIN bm ON bm.server_id = b.server_id AND bm.t = b.taken_at
-                      WHERE b.board_type = 13 AND b.uid IN (SELECT uid FROM m0) ORDER BY b.uid, b.value DESC)
+        return Query($"""
+            {MembersWithBoard}
             SELECT pl.uid, pl.name, pl.tag, pl.server, COALESCE(bd.value, pl.hero, 0) AS hero,
                    CASE WHEN bd.value IS NOT NULL THEN 'board' ELSE 'estimate' END AS "heroSource",
                    COALESCE(pl.power, 0) AS power,
@@ -111,12 +107,26 @@ public sealed class BracketStore(string path)
         GROUP BY alliance_id HAVING @s = 0 OR mode() WITHIN GROUP (ORDER BY server) = @s ORDER BY COUNT(*) DESC;
         """, ("@t", tag), ("@s", (long)(server ?? 0)));
 
-    /// <summary>Current members of one alliance (newest profile per player) for Alliance Tools.</summary>
-    public List<Dictionary<string, object?>> Roster(string allianceId) => Query("""
-        SELECT pl.uid, pl.name, pl.server, COALESCE(pl.hero, 0) AS hero, COALESCE(pl.power, 0) AS power, pl.level,
-               pa.last_active_at AS "lastActive"
-        FROM player_latest pl LEFT JOIN player_activity pa ON pa.uid = pl.uid
-        WHERE pl.alliance_id = @a AND pl.profiled_at IS NOT NULL ORDER BY pl.hero DESC NULLS LAST;
+    /// <summary>
+    /// CTEs m0 = current members of alliance @a (newest profile), board = each one's value on the newest top-200 hero
+    /// board (type 13) of their server, when they are on it. Shared by the API and Alliance Tools.
+    /// </summary>
+    const string MembersWithBoard = """
+        WITH m0 AS (SELECT * FROM player_latest WHERE alliance_id = @a AND profiled_at IS NOT NULL),
+        bm AS (SELECT server_id, MAX(taken_at) AS t FROM board_sample
+               WHERE board_type = 13 AND server_id IN (SELECT DISTINCT server FROM m0) GROUP BY server_id),
+        board AS (SELECT DISTINCT ON (b.uid) b.uid, b.value FROM board_sample b JOIN bm ON bm.server_id = b.server_id AND bm.t = b.taken_at
+                  WHERE b.board_type = 13 AND b.uid IN (SELECT uid FROM m0) ORDER BY b.uid, b.value DESC)
+        """;
+
+    /// <summary>Current members of one alliance for Alliance Tools; hero = board value when on it, else the estimate.</summary>
+    public List<Dictionary<string, object?>> Roster(string allianceId) => Query($"""
+        {MembersWithBoard}
+        SELECT pl.uid, pl.name, pl.server, COALESCE(bd.value, pl.hero, 0) AS hero,
+               CASE WHEN bd.value IS NOT NULL THEN 'board' ELSE 'estimate' END AS "heroSource",
+               COALESCE(pl.power, 0) AS power, pl.level, pa.last_active_at AS "lastActive"
+        FROM m0 pl LEFT JOIN board bd ON bd.uid = pl.uid LEFT JOIN player_activity pa ON pa.uid = pl.uid
+        ORDER BY COALESCE(bd.value, pl.hero) DESC NULLS LAST;
         """, ("@a", allianceId));
     /// <summary>
     /// Every current member of the given alliances with hero power, recency and war-time attendance: the share of

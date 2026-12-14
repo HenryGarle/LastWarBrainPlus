@@ -67,7 +67,7 @@ export default function AllianceTools() {
                   <td className="num">{i + 1}</td>
                   <td><PlayerLink uid={p.uid} name={p.name} /></td>
                   <td><ServerLink id={p.server} /></td>
-                  <td className="num">{big(p.hero)}</td>
+                  <td className="num" title={p.heroSource === "board" ? "from the hero board" : "estimated"}>{p.heroSource === "board" ? "" : "≈"}{big(p.hero)}</td>
                   <td className="num">{p.level || "–"}</td>
                   <td className="muted">{p.lastActive ? ago(p.lastActive) : "–"}</td>
                 </tr>
@@ -88,8 +88,8 @@ function Export({ members }) {
   const [header, setHeader] = useState(true);
   const [copied, setCopied] = useState(false);
   const clean = (v) => String(v ?? "").replace(/[\t\r\n]+/g, " ");
-  const rows = members.map((p) => [p.name, p.uid, p.server, p.hero, p.power, p.level ?? "", p.lastActive ? String(p.lastActive).slice(0, 16).replace("T", " ") : ""].map(clean).join("\t"));
-  const text = [...(header ? ["Name\tUID\tServer\tHero power\tPower\tHQ\tLast in game (UTC)"] : []), ...rows].join("\n");
+  const rows = members.map((p) => [p.name, p.uid, p.server, p.hero, p.heroSource ?? "", p.power, p.level ?? "", p.lastActive ? String(p.lastActive).slice(0, 16).replace("T", " ") : ""].map(clean).join("\t"));
+  const text = [...(header ? ["Name\tUID\tServer\tHero power\tHero source\tPower\tHQ\tLast in game (UTC)"] : []), ...rows].join("\n");
   const copy = async () => { try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* select the box and copy by hand */ } };
   return (
     <div className="card">
