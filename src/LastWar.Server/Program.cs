@@ -417,6 +417,8 @@ app.MapPost("/api/brackets", (BracketRequest req) =>
     var id = new LastWar.Storage.BracketStore(db).Save(req.Id, name, req.Cfg, att, def, (req.From ?? "").Trim(), (req.To ?? "").Trim());
     return Results.Ok(new { id });
 });
+// Alliance Tools (admin only - not under /api/x/): an alliance's current members.
+app.MapGet("/api/tools/roster", (string alliance) => alliance.Length is > 0 and <= 64 ? Results.Ok(new LastWar.Storage.BracketStore(db).Roster(alliance)) : Results.BadRequest());
 app.MapDelete("/api/brackets/{id:long}", (long id) => { new LastWar.Storage.BracketStore(db).Delete(id); return Results.Ok(); });
 app.MapPost("/api/brackets/wargame", (BracketWargameRequest req) =>
 {

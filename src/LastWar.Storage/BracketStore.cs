@@ -75,6 +75,13 @@ public sealed class BracketStore(string path)
             """, ("@c", cfg ?? 0));
     }
 
+    /// <summary>Current members of one alliance (newest profile per player) for Alliance Tools.</summary>
+    public List<Dictionary<string, object?>> Roster(string allianceId) => Query("""
+        SELECT pl.uid, pl.name, pl.server, COALESCE(pl.hero, 0) AS hero, COALESCE(pl.power, 0) AS power, pl.level,
+               pa.last_active_at AS "lastActive"
+        FROM player_latest pl LEFT JOIN player_activity pa ON pa.uid = pl.uid
+        WHERE pl.alliance_id = @a AND pl.profiled_at IS NOT NULL ORDER BY pl.hero DESC NULLS LAST;
+        """, ("@a", allianceId));
     /// <summary>
     /// Every current member of the given alliances with hero power, recency and war-time attendance: the share of
     /// past war days (Wednesday and Saturday, pooled - Henry 2026-12-14) with a sign of play in the 12:00 or 13:00 hour
