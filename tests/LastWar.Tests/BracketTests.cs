@@ -55,4 +55,21 @@ public class BracketTests
         Assert.Equal(2, b.Count(x => x == 1));
         Assert.Equal(new[] { 0, 0, 1, 1 }, b);              // Y goes to the two who do best there (0.3, 0.4)
     }
+
+    // Preferring one attacker gets it a better target while the weakest match-up stays within the slack of fair.
+    [Fact]
+    public void PreferenceNudgesOneAllianceWithinTheSlack()
+    {
+        var p = new double[,]
+        {
+            // X     Y
+            { 0.70, 0.95 },   // A - fair split gives A only X (0.70) so that B is not left on 0.60
+            { 0.66, 0.60 },   // B
+        };
+        Assert.Equal(new[] { 1, 0 }, Bracket.Assign(p));           // fair: A->Y, B->X, weakest 0.66
+        var q = new double[,] { { 0.98, 0.90 }, { 0.80, 0.77 } };
+        Assert.Equal(new[] { 1, 0 }, Bracket.Assign(q));            // fair: A->Y 0.90, B->X 0.80 (weakest 0.80 v 0.77)
+        Assert.Equal(new[] { 0, 1 }, Bracket.Assign(q, 0, 0.05));   // prefer A: A->X 0.98, B->Y 0.77 - weakest drops 3 points
+        Assert.Equal(new[] { 1, 0 }, Bracket.Assign(q, 0, 0.02));   // a 2-point slack is not enough: stays fair
+    }
 }

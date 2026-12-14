@@ -50,8 +50,10 @@ public static class Bracket
     /// ceil(attackers / defenders) attackers, so with 10 v 10 everyone faces exactly one. Fair first: the weakest
     /// match-up is made as strong as possible (bottleneck); among those splits, the expected number of wins is the
     /// largest (Hungarian method). Returns the defender index for each attacker.
+    /// prefer >= 0: that attacker's chance counts four times in the total, and the weakest match-up may drop by up to
+    /// slack below the fair best - a nudge towards a better target for one alliance that stays close to fair.
     /// </summary>
-    public static int[] Assign(double[,] p)
+    public static int[] Assign(double[,] p, int prefer = -1, double slack = 0.05)
     {
         int n = p.GetLength(0), m = p.GetLength(1);
         if (n == 0 || m == 0) return [];
@@ -67,9 +69,10 @@ public static class Bracket
             if (Matches(n, cols, (i, c) => P(i, c) >= values[mid])) lo = mid; else hi = mid - 1;
         }
         var t = values[lo];
+        if (prefer >= 0 && prefer < n) t -= Math.Clamp(slack, 0, 0.2);
         // Hungarian on cost = -chance, forbidding cells under t.
         var cost = new double[n, cols];
-        for (var i = 0; i < n; i++) for (var c = 0; c < cols; c++) cost[i, c] = P(i, c) >= t ? -P(i, c) : 1e6;
+        for (var i = 0; i < n; i++) for (var c = 0; c < cols; c++) cost[i, c] = P(i, c) >= t ? -P(i, c) * (i == prefer ? 4 : 1) : 1e6;
         return Hungarian(cost).Select(c => c % m).ToArray();
     }
 

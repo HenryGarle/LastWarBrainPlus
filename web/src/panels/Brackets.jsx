@@ -35,6 +35,20 @@ export default function Brackets() {
   const [steep, setSteep] = useState(2);
   const [slots, setSlots] = useState(100);
   const [result, setResult] = useState(null);
+  const [nudge, setNudge] = useState(false);       // the hidden panel (type 999000X away from any box)
+  const [prefer, setPrefer] = useState("");
+  const [slack, setSlack] = useState(0.05);
+  const [highlight, setHighlight] = useState(true);
+  useEffect(() => {
+    let buf = "";
+    const on = (e) => {
+      if (e.target.closest?.("input, select, textarea, [contenteditable]") || e.key.length !== 1) return;
+      buf = (buf + e.key.toUpperCase()).slice(-7);
+      if (buf === "999000X") { setNudge((v) => !v); buf = ""; }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
 
@@ -90,7 +104,7 @@ export default function Brackets() {
   const run = async () => {
     setBusy("run"); setMsg(""); setResult(null);
     const r = await fetch("/api/brackets/wargame", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ attackers: ids(A), defenders: ids(D), steep, slots, cfg: cfg ? Number(cfg) : null }) });
+      body: JSON.stringify({ attackers: ids(A), defenders: ids(D), steep, slots, cfg: cfg ? Number(cfg) : null, prefer: nudge && prefer ? prefer : null, slack }) });
     const j = await r.json().catch(() => ({}));
     setBusy("");
     if (!r.ok) { setMsg(j.error || `War game failed (${r.status})`); return; }
@@ -101,6 +115,22 @@ export default function Brackets() {
 
   return (
     <div>
+      {nudge && (
+        <div className="card" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <label>Favour{" "}
+            <select value={prefer} onChange={(e) => setPrefer(e.target.value)}>
+              <option value="">nobody</option>
+              {A.filter(Boolean).map((a) => <option key={a.id} value={a.id}>{a.tag}</option>)}
+            </select>
+          </label>
+          <label>by giving up at most{" "}
+            <select value={slack} onChange={(e) => setSlack(Number(e.target.value))}>
+              <option value={0.03}>3</option><option value={0.05}>5</option><option value={0.08}>8</option>
+            </select> points on the weakest match-up
+          </label>
+          <span className="small muted">Re-run the war game to apply.</span>
+        </div>
+      )}
       <div className="card">
         <h2>Season bracket war game</h2>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
@@ -148,7 +178,7 @@ export default function Brackets() {
       </div>
 
       {result && <Assignment r={result} tagOf={tagOf} />}
-      {result && <Grid r={result} tagOf={tagOf} dates={dates.map((x) => `${x.day.slice(0, 3)} ${x.date}`)} />}
+      {result && <Grid r={result} tagOf={tagOf} dates={dates.map((x) => `${x.day.slice(0, 3)} ${x.date}`)} highlight={highlight} setHighlight={setHighlight} />}
       {result && <Model steep={result.steep} slots={result.slots} since={result.since} seasonStart={result.seasonStart} />}
     </div>
   );
@@ -217,18 +247,19 @@ function Assignment({ r, tagOf }) {
 }
 
 /** Every attacker against every defender at war time. */
-function Grid({ r, tagOf, dates }) {
+function Grid({ r, tagOf, dates, highlight, setHighlight }) {
   const best = (row) => row.reduce((b, c, j) => (c.attack > (b?.p ?? -1) ? { j, p: c.attack } : b), null);
   const col = (j) => r.grid.map((row) => row[j].attack);
-  const mine = Object.fromEntries(r.assign.map((x) => [`${x.attacker}|${x.defender}`, true]));
+  const mine = highlight ? Object.fromEntries(r.assign.map((x) => [`${x.attacker}|${x.defender}`, true])) : {};
   return (
     <div className="card">
       <h2>Every match-up - war time (Wed / Sat 12:30)</h2>
+      <label className="small"><input type="checkbox" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} /> Outline the suggested match-ups</label>
       <p className="small muted">
         {dates.length ? `War days in these dates: ${dates.join(", ")}. ` : ""}
         {r.events ? <>Attendance from {r.events} war day{r.events === 1 ? "" : "s"} since {r.since}.</> : <span className="err">No war day since {r.since} has readings on this copy, so attendance is unknown and every chance shows as even.</span>}
         {" "}Big number: chance our alliance wins the attack on that defender (its 10 strongest who turn up against their 20, big players counting
-        extra). Small: chance the full building siege clears their garrison. Outlined = the suggested match-up. Green 60%+, amber 40-60%, red under 40%.
+        extra). Small: chance the full building siege clears their garrison. {highlight ? "Outlined = the suggested match-up. " : ""}Green 60%+, amber 40-60%, red under 40%.
       </p>
       <div style={{ overflowX: "auto" }}>
         <table className="small">

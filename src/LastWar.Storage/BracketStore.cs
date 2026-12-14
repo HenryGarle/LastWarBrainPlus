@@ -129,7 +129,7 @@ public sealed class BracketStore(string path)
     /// suggested one-target-each split (Bracket.Assign on the attack chances), and per alliance: members, expected
     /// on, top-1 / top-5 / top-30 hero power that turns up.
     /// </summary>
-    public Dictionary<string, object?> Wargame(IReadOnlyList<string> attackers, IReadOnlyList<string> defenders, double steep, int slots, long? cfg = null)
+    public Dictionary<string, object?> Wargame(IReadOnlyList<string> attackers, IReadOnlyList<string> defenders, double steep, int slots, long? cfg = null, string? prefer = null, double slack = 0.05)
     {
         steep = Math.Clamp(steep, 1, 4);
         slots = Math.Clamp(slots, 5, 100);
@@ -159,7 +159,7 @@ public sealed class BracketStore(string path)
                 ["attack"] = Math.Round(chance[i, j], 3), ["breaks"] = Math.Round(s.Breaks, 3), ["left"] = Math.Round(s.GarrisonLeft, 1),
             };
         }).ToList()).ToList();
-        var pick = Bracket.Assign(chance);
+        var pick = Bracket.Assign(chance, prefer is null ? -1 : attackers.ToList().IndexOf(prefer), slack);
         return new()
         {
             ["steep"] = steep, ["slots"] = slots, ["eventHour"] = Bracket.EventHour, ["since"] = since.ToString("yyyy-MM-dd"),
