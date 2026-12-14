@@ -67,9 +67,49 @@ public sealed class AccessStore(string path)
         Exec("ALTER TABLE access_favourite ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'player';");
         // Per-password settings (the Account page): myUid = "my player", sendFrom = the account messages go out from.
         Exec("CREATE TABLE IF NOT EXISTS access_pref (key_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (key_id, name));");
+        // API keys for automation (2026-12-14): each belongs to one password (key_id); only the SHA-256 of the secret is kept.
+        Exec("""
+            CREATE TABLE IF NOT EXISTS access_api_key (
+                id TEXT NOT NULL PRIMARY KEY, key_id TEXT NOT NULL, name TEXT NOT NULL, secret_hash TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL, last_used_at TEXT NOT NULL DEFAULT '', uses BIGINT NOT NULL DEFAULT 0);
+            """);
         // The local-development key: admin, never usable with a password.
         Exec("INSERT INTO access_key (id, name, role, secret_hash, created_at) VALUES (@i, 'Local development', 'admin', '', @t) ON CONFLICT DO NOTHING;",
             ("@i", DevKeyId), ("@t", Now()));
+    }
+
+    // ---- API keys (automation). Sent as the X-Api-Key header to /api/v1/*; the key acts as the password it belongs to.
+
+    /// <summary>A new API key for password keyId; the secret ("lwb_" + 22 random characters) is returned once.</summary>
+    public (string Id, string Secret) CreateApiKey(string keyId, string name)
+    {
+        var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
+        var secret = "lwb_" + NewPassword().Replace("-", "");
+        Exec("INSERT INTO access_api_key (id, key_id, name, secret_hash, created_at) VALUES (@i, @k, @n, @h, @t);",
+            ("@i", id), ("@k", keyId), ("@n", name), ("@h", Sha(secret)), ("@t", Now()));
+        return (id, secret);
+    }
+
+    public List<Dictionary<string, object?>> ApiKeys()
+    {
+        using var c = Open();
+        return Db.Rows(c, """
+            SELECT a.id, a.key_id AS "keyId", k.name AS "owner", k.role, a.name, a.created_at AS "createdAt", a.last_used_at AS "lastUsedAt", a.uses
+            FROM access_api_key a LEFT JOIN access_key k ON k.id = a.key_id ORDER BY a.created_at DESC;
+            """);
+    }
+
+    public void DeleteApiKey(string id) => Exec("DELETE FROM access_api_key WHERE id = @i;", ("@i", id));
+
+    /// <summary>The password an API key secret belongs to (null if unknown, or its password is disabled); counts the use.</summary>
+    public Key? ApiKeyOwner(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret) || secret.Length > 100) return null;
+        using var c = Open();
+        var row = Db.Rows(c, "SELECT id, key_id AS k FROM access_api_key WHERE secret_hash = @h;", ("@h", Sha(secret.Trim()))).FirstOrDefault();
+        if (row is null || Get((string)row["k"]!) is not { Disabled: false } key) return null;
+        Exec("UPDATE access_api_key SET last_used_at = @t, uses = uses + 1 WHERE id = @i;", ("@t", Now()), ("@i", row["id"]));
+        return key;
     }
 
     public static readonly string[] PrefNames = ["myUid", "sendFrom"];
@@ -187,6 +227,7 @@ public sealed class AccessStore(string path)
     {
         if (id == DevKeyId) return;
         Exec("DELETE FROM access_key WHERE id = @i;", ("@i", id));
+        Exec("DELETE FROM access_api_key WHERE key_id = @i;", ("@i", id));   // its API keys go with it
         EndSessions(id);
     }
 

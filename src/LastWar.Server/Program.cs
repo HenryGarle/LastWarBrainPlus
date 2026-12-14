@@ -106,6 +106,18 @@ app.Use(async (ctx, next) =>
 {
     var path = ctx.Request.Path.Value ?? "";
     if (!path.StartsWith("/api/") || path.StartsWith("/api/auth/")) { await next(); return; }
+    // Automation API: /api/v1/* takes ONLY an API key (X-Api-Key header), never a browser session, and only an admin's key.
+    if (path.StartsWith("/api/v1/"))
+    {
+        var ip = Access.Ip(ctx);
+        if (Access.Throttled(ip)) { ctx.Response.StatusCode = 429; await ctx.Response.WriteAsJsonAsync(new { error = "too many bad keys - try again in 10 minutes" }); return; }
+        var owner = access.ApiKeyOwner(ctx.Request.Headers["X-Api-Key"].FirstOrDefault());
+        if (owner is null) { Access.Failed(ip); ctx.Response.StatusCode = 401; await ctx.Response.WriteAsJsonAsync(new { error = "missing or unknown X-Api-Key" }); return; }
+        if (!owner.IsAdmin) { ctx.Response.StatusCode = 403; await ctx.Response.WriteAsJsonAsync(new { error = "this API key does not belong to an admin" }); return; }
+        access.Touch(owner.Id, "api");
+        await next();
+        return;
+    }
     var key = Access.Who(ctx, access, devMode);
     if (key is null) { ctx.Response.StatusCode = 401; await ctx.Response.WriteAsJsonAsync(new { error = "sign in first", signIn = true }); return; }
     if (!key.IsAdmin && !Access.ViewerMay(path, ctx.Request.Method, key.Role))
@@ -181,6 +193,32 @@ app.MapPost("/api/access", (AccessRequest req) =>
 app.MapPut("/api/access/{id}", (string id, AccessRequest req) => { access.Update(id, req.Name, req.Role, req.Disabled); return Results.Ok(); });
 app.MapPost("/api/access/{id}/reset", (string id) => access.Reset(id) is { } p ? Results.Ok(new { id, password = p }) : Results.BadRequest(new { error = "cannot reset this one" }));
 app.MapDelete("/api/access/{id}", (string id) => { access.Delete(id); return Results.Ok(); });
+// API keys (admin): one per automation, belonging to a password; the secret is shown once.
+app.MapGet("/api/access/apikeys", () => access.ApiKeys());
+app.MapPost("/api/access/{id}/apikeys", (string id, ApiKeyRequest req) =>
+{
+    if (access.Get(id) is not { } k) return Results.NotFound(new { error = "no such password" });
+    if (!k.IsAdmin) return Results.BadRequest(new { error = "API keys are for admin passwords only" });
+    var name = (req.Name ?? "").Trim();
+    if (name.Length is 0 or > 60) return Results.BadRequest(new { error = "give the key a name (up to 60 characters)" });
+    var (keyId, secret) = access.CreateApiKey(id, name);
+    return Results.Ok(new { id = keyId, name, secret });
+});
+app.MapDelete("/api/access/apikeys/{id}", (string id) => { access.DeleteApiKey(id); return Results.Ok(); });
+
+// ---- Automation API (/api/v1, X-Api-Key of an admin password; see the middleware above).
+// Alliances by tag (and server), to find an id: GET /api/v1/alliances?tag=SaFa[&server=1967]
+app.MapGet("/api/v1/alliances", (string? tag, int? server) =>
+    string.IsNullOrWhiteSpace(tag) ? Results.BadRequest(new { error = "tag is required" })
+    : Results.Ok(new LastWar.Storage.BracketStore(db).AlliancesByTag(tag.Trim(), server)));
+// One alliance's current members: GET /api/v1/alliances/{allianceId}/members
+app.MapGet("/api/v1/alliances/{id}/members", (string id) =>
+{
+    if (id.Length is 0 or > 64) return Results.BadRequest(new { error = "bad alliance id" });
+    var members = new LastWar.Storage.BracketStore(db).ApiMembers(id);
+    return members.Count == 0 ? Results.NotFound(new { error = "no current members found for that alliance id" })
+        : Results.Ok(new { allianceId = id, tag = members[0]["tag"], count = members.Count, generatedAt = DateTimeOffset.UtcNow.ToString("O"), members });
+});
 
 // ---- fleet
 
@@ -1042,6 +1080,7 @@ record ChatRawRequest(string Command, System.Text.Json.JsonElement? Params);
 record InboxSend(string? Text);
 record CalendarRequest(string? Kind, string? Title, DateTime? Start, DateTime? End, string? Servers, string? Detail);
 record HandSeasonGroup(int[]? Servers);
+record ApiKeyRequest(string? Name);
 record BracketRequest(long? Id, string? Name, long? Cfg, List<LastWar.Storage.BracketStore.Side>? Attackers, List<LastWar.Storage.BracketStore.Side>? Defenders, string? From, string? To);
 record BracketWargameRequest(List<string>? Attackers, List<string>? Defenders, double? Steep, int? Slots, long? Cfg, string? Prefer, double? Slack);
 record SvsSetupRequest(long? Id, string? Name, string? Start, string? Lineup, Dictionary<string, int>? Results);

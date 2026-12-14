@@ -85,6 +85,7 @@ export default function Access() {
         </form>
       </div>
       {error && <p className="err">{error}</p>}
+      <ApiKeys admins={(keys || []).filter((k) => k.role === "admin" && k.id !== "local-dev")} />
       <div className="card">
         <h2>Passwords</h2>
         {!keys ? <p className="muted">Loading…</p> : (
@@ -144,6 +145,67 @@ export default function Access() {
         )}
         <p className="muted small">"Local development" is this machine in dev mode - it has no password and cannot be used from anywhere else.</p>
       </div>
+    </div>
+  );
+}
+
+/** API keys for automation: each belongs to an admin password and opens /api/v1 (X-Api-Key header). */
+function ApiKeys({ admins }) {
+  const [list, setList] = useState(null);
+  const [owner, setOwner] = useState("");
+  const [name, setName] = useState("");
+  const [made, setMade] = useState(null);
+  const [error, setError] = useState(null);
+  const load = useCallback(() => send("/api/access/apikeys").then(setList).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const create = (e) => {
+    e.preventDefault();
+    send(`/api/access/${owner}/apikeys`, "POST", { name }).then((r) => { setMade(r); setName(""); load(); }).catch((x) => setError(x.message));
+  };
+  const revoke = (k) => window.confirm(`Revoke the API key "${k.name}"? Anything using it stops working.`)
+    && send(`/api/access/apikeys/${k.id}`, "DELETE").then(load).catch((x) => setError(x.message));
+  const origin = window.location.origin;
+  return (
+    <div className="card">
+      <h2>API keys</h2>
+      <p className="small muted">For scripts and automation. A key acts as the admin password it belongs to, works only on <span className="mono">/api/v1</span>, and goes in the
+        <span className="mono"> X-Api-Key</span> header. Revoking it, or disabling or deleting its password, stops it at once.</p>
+      {made && (
+        <div className="card hero-card">
+          <h3>API key &quot;{made.name}&quot;</h3>
+          <p className="mono" style={{ fontSize: 16, userSelect: "all" }}>{made.secret}</p>
+          <p className="muted small">Copy it now - only a fingerprint is stored and it will not be shown again.</p>
+          <div className="row" style={{ gap: 8 }}><button onClick={() => navigator.clipboard?.writeText(made.secret)}>Copy</button><button onClick={() => setMade(null)}>Done</button></div>
+        </div>
+      )}
+      <form className="row" style={{ gap: 8, flexWrap: "wrap" }} onSubmit={create}>
+        <select value={owner} onChange={(e) => setOwner(e.target.value)} style={{ width: "auto" }}>
+          <option value="">for which admin password…</option>
+          {admins.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+        </select>
+        <input placeholder="what it is for, e.g. sheet sync" value={name} onChange={(e) => setName(e.target.value)} style={{ maxWidth: 260 }} />
+        <button className="primary" disabled={!owner || !name.trim()}>Create key</button>
+      </form>
+      {error && <p className="err small">{error}</p>}
+      {list && list.length > 0 && (
+        <table className="small" style={{ marginTop: 8 }}>
+          <thead><tr><th>name</th><th>belongs to</th><th>created</th><th>last used</th><th className="num">uses</th><th /></tr></thead>
+          <tbody>
+            {list.map((k) => (
+              <tr key={k.id}><td>{k.name}</td><td>{k.owner || <span className="muted">deleted</span>}</td><td>{when(k.createdAt)}</td>
+                <td>{k.lastUsedAt ? ago(k.lastUsedAt) : "never"}</td><td className="num">{k.uses}</td><td><button onClick={() => revoke(k)}>Revoke</button></td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <details style={{ marginTop: 8 }}>
+        <summary className="small">How to call it</summary>
+        <pre className="small mono" style={{ whiteSpace: "pre-wrap" }}>{`# find an alliance id by tag (server optional)
+curl -H "X-Api-Key: <key>" "${origin}/api/v1/alliances?tag=SaFa&server=1967"
+
+# its current members: name, uid, server, power, hero power, troops, kills, HQ, alliance rank, last active
+curl -H "X-Api-Key: <key>" "${origin}/api/v1/alliances/<allianceId>/members"`}</pre>
+      </details>
     </div>
   );
 }

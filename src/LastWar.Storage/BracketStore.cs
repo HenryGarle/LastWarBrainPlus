@@ -75,6 +75,33 @@ public sealed class BracketStore(string path)
             """, ("@c", cfg ?? 0));
     }
 
+    /// <summary>
+    /// Automation API (/api/v1): one alliance's current members from each player's newest profile, with the alliance
+    /// rank (R1-R5) from the newest roster read when there is one. hero = estimated hero power; lastActive = last
+    /// login, donation or chat we saw; profiledAt = when the numbers were read.
+    /// </summary>
+    public List<Dictionary<string, object?>> ApiMembers(string allianceId)
+    {
+        new LastWar.Storage.ServerRegistry(path).EnsureSchema();
+        return Query("""
+            SELECT pl.uid, pl.name, pl.tag, pl.server, COALESCE(pl.hero, 0) AS hero, COALESCE(pl.power, 0) AS power,
+                   COALESCE(pl.troops, 0) AS troops, COALESCE(pl.kills, 0) AS kills, pl.level,
+                   r.rank AS "allianceRank", pa.last_active_at AS "lastActive", pl.profiled_at AS "profiledAt"
+            FROM player_latest pl
+            LEFT JOIN player_activity pa ON pa.uid = pl.uid
+            LEFT JOIN LATERAL (SELECT m.rank FROM alliance_member_sample m WHERE m.uid = pl.uid AND m.alliance_id = pl.alliance_id
+                               ORDER BY m.taken_at DESC LIMIT 1) r ON TRUE
+            WHERE pl.alliance_id = @a AND pl.profiled_at IS NOT NULL ORDER BY pl.power DESC NULLS LAST;
+            """, ("@a", allianceId));
+    }
+
+    /// <summary>Alliances whose current tag is <paramref name="tag"/> (case ignored), optionally on one server.</summary>
+    public List<Dictionary<string, object?>> AlliancesByTag(string tag, int? server) => Query("""
+        SELECT alliance_id AS "allianceId", MAX(tag) AS tag, mode() WITHIN GROUP (ORDER BY server) AS server, COUNT(*) AS members
+        FROM player_latest WHERE alliance_id <> '' AND lower(tag) = lower(@t) AND profiled_at IS NOT NULL
+        GROUP BY alliance_id HAVING @s = 0 OR mode() WITHIN GROUP (ORDER BY server) = @s ORDER BY COUNT(*) DESC;
+        """, ("@t", tag), ("@s", (long)(server ?? 0)));
+
     /// <summary>Current members of one alliance (newest profile per player) for Alliance Tools.</summary>
     public List<Dictionary<string, object?>> Roster(string allianceId) => Query("""
         SELECT pl.uid, pl.name, pl.server, COALESCE(pl.hero, 0) AS hero, COALESCE(pl.power, 0) AS power, pl.level,
